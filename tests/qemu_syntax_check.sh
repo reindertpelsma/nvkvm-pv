@@ -43,7 +43,7 @@ CC="${CC:-gcc}"
 # Deliberately NOT compiled here -- see WHAT IT DOES NOT COVER above.
 SKIP="nvkvm_mmap_host.c virtio_nvgpu.c virtio_nvgpu_pci.c"
 
-CFLAGS="-fsyntax-only -Wall -Wextra -D_GNU_SOURCE
+CFLAGS="-fsyntax-only -Wall -Wextra -D_GNU_SOURCE -DNVKVM_TEST_GLIB $(pkg-config --cflags glib-2.0)
         -Istubs -I../../src -I../../src/qemu -I../../src/common"
 
 rc=0

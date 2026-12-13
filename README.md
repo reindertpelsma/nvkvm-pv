@@ -101,6 +101,10 @@ Context overhead reduces usable memory. Driver allocations, rounding and
 unmanaged clients can consume additional memory. This experimental feature
 provides neither hardware isolation nor a guarantee of physical residency.
 
+Run `make -C tests/unit check` to test reservations and accounting. The
+unit and syntax checks require pkg-config and GLib development headers
+(`libglib2.0-dev` on Debian).
+
 ## First result
 
 Inside the guest:

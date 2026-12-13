@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include "../../src/qemu/nvkvm_vram.h"
@@ -19,6 +20,8 @@ int main(void)
     assert(vram_lease(path, 1) == -1 && errno == ENOSPC);
     close(a);
     close(c);
+    /* A failed request must release the partial lease across both holes. */
+    assert(vram_lease(path, 7681) == -1 && errno == ENOSPC);
     int joined = vram_lease(path, 7680);
     assert(joined >= 0);
     close(joined);
@@ -67,6 +70,19 @@ int main(void)
     assert(pool.used == 64 * 1048576ULL);
     vram_exit(&pool, 3);
     assert(pool.used == 0);
+    /* An exact fit succeeds. Only a successful parent free returns it. */
+    aux[16] = pool.limit;
+    assert(vram_begin(&pool, &a1, 1, 0x2b, p, sizeof p, aux, sizeof aux));
+    vram_end(&pool, &a1, true);
+    assert(pool.used == pool.limit);
+    release[0] = release[2] = 1;
+    assert(vram_begin(&pool, &a2, 1, 0x29, release, sizeof release, NULL, 0));
+    vram_end(&pool, &a2, false);
+    assert(pool.used == pool.limit);
+    assert(vram_begin(&pool, &a2, 1, 0x29, release, sizeof release, NULL, 0));
+    vram_end(&pool, &a2, true);
+    assert(pool.used == 0 && pool.objects->len == 0);
     vram_destroy(&pool);
+    puts("test_vram passed");
     return 0;
 }
