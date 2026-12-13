@@ -82,6 +82,25 @@ on a bare host, and `bash scripts/build_qemu.sh --install-deps` builds from
 source. Both, plus the container knobs and the attestation check:
 [install guide](docs/howto/install.md).
 
+### Optional fixed VRAM budgets
+
+For trusted Linux guests on NVIDIA 595.91.07, create one local file per
+physical GPU before starting any guests. Size it at one byte per MiB
+available to guests. For example, a 9,216-byte file leaves 1 GiB for the
+host on a 10 GiB GPU. Give QEMU read and write access. Keep the same file
+and size while guests run.
+
+Append `,vram-mib=4096,vram-pool=/run/nvkvm/gpu0.pool` to the
+`virtio-nvgpu-pci-non-transitional` device. Use the same pool path for
+every VM on that GPU. Omit both properties to disable budgeting.
+
+QEMU reserves the budget at startup using Linux file locks. It rejects
+requests that exceed the remaining pool. The device tracks NVIDIA video
+memory allocations across guest processes and reports a reduced capacity.
+Context overhead reduces usable memory. Driver allocations, rounding and
+unmanaged clients can consume additional memory. This experimental feature
+provides neither hardware isolation nor a guarantee of physical residency.
+
 ## First result
 
 Inside the guest:

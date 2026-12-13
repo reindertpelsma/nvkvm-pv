@@ -1393,6 +1393,20 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 	 * string we forward; QEMU also stamps the profile id into each
 	 * ISOLATE_CMD_IOCTL so the stub uses matching offsets. */
 	nv->abi = nvkvm_abi_for_version(nv->driver_version);
+	nv->vram_fd = -1;
+	if (nv->vram_pool || nv->vram_mib) {
+		if (!nv->vram_pool || !nv->vram_mib ||
+		    strncmp(nv->driver_version, "595.91.07", sizeof(nv->driver_version))) {
+			error_setg(errp, "nvkvm: use vram-pool and positive vram-mib together on 595.91.07");
+			return;
+		}
+		nv->vram_fd = vram_lease(nv->vram_pool, nv->vram_mib);
+		if (nv->vram_fd < 0) {
+			error_setg_errno(errp, errno, "nvkvm: cannot reserve %u MiB of VRAM", nv->vram_mib);
+			return;
+		}
+		nv->vram.limit = (uint64_t)nv->vram_mib << 20;
+	}
 	fprintf(stderr, "nvkvm: host driver %s → ABI profile %u\n",
 		nv->driver_version, nv->abi ? nv->abi->id : 0);
 
@@ -1404,7 +1418,7 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 			     MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	if (nv->shm_base == MAP_FAILED) {
 		error_setg(errp, "nvkvm: failed to allocate shared memory");
-		return;
+		goto release_lease;
 	}
 
 	/* Fill in the control block */
@@ -1443,7 +1457,7 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 		if (nvkvm_isolate_cfg_check(&nv->isolates, cfg_err,
 					    sizeof(cfg_err)) != 0) {
 			error_setg(errp, "nvkvm: %s", cfg_err);
-			return;
+			goto release_lease;
 		}
 		nvkvm_isolate_cfg_describe(&nv->isolates, cfg_desc,
 					   sizeof(cfg_desc));
@@ -1510,7 +1524,7 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 
 		if (!nvkvm_gpa_layout_compute(&nv->gpa, lerr, sizeof(lerr))) {
 			error_setg(errp, "%s", lerr);
-			return;
+			goto release_lease;
 		}
 
 		/* Auditable: the decision, its inputs and its result, in one
@@ -1582,7 +1596,7 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 			(unsigned long long)nv->gpa.block_base,
 			(unsigned long long)nv->gpa.ram_top,
 			(uint64_t)(current_machine ? current_machine->ram_size : 0));
-		return;
+		goto release_lease;
 	}
 	if (nvkvm_sparse_init(nv) < 0)
 		fprintf(stderr, "nvkvm: sparse window unavailable; "
@@ -1621,6 +1635,14 @@ static void virtio_nvgpu_device_realize(DeviceState *dev, Error **errp)
 	 */
 	if (nv->graphics)
 		nvkvm_present_console_init(dev, nv);
+	return;
+
+release_lease:
+	if (nv->vram_fd >= 0) {
+		close(nv->vram_fd);
+		nv->vram_fd = -1;
+		nv->vram.limit = 0;
+	}
 }
 
 static void virtio_nvgpu_device_unrealize(DeviceState *dev)
@@ -1632,6 +1654,10 @@ static void virtio_nvgpu_device_unrealize(DeviceState *dev)
 
 	/* Tear down isolates and handles before shared memory */
 	nvkvm_isolate_table_fini(&nv->isolates);
+	if (nv->vram.limit) {
+		vram_destroy(&nv->vram);
+		close(nv->vram_fd);
+	}
 	nvkvm_handle_table_fini(&nv->handles);
 
 	/*
@@ -1820,6 +1846,8 @@ static const Property virtio_nvgpu_properties[] = {
 	/* graphics=on|off (default on): expose+forward the DRM render node and
 	 * NVKMS modeset device. off → compute-only VM, smaller attack surface. */
 	DEFINE_PROP_BOOL("graphics", VirtIONvgpu, graphics, true),
+	DEFINE_PROP_UINT32("vram-mib", VirtIONvgpu, vram_mib, 0),
+	DEFINE_PROP_STRING("vram-pool", VirtIONvgpu, vram_pool),
 };
 
 static void virtio_nvgpu_class_init(ObjectClass *klass, const void *data)
