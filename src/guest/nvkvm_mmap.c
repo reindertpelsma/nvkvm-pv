@@ -2108,6 +2108,14 @@ retry_mapcount:
 		mmap_write_unlock(mm);
 		ret = -EFAULT; goto err_unpin;
 	}
+	/* Retyping a brk VMA also changes how unrelated heap pages fault.
+	 * Leave the heap intact so callers can use a staging allocation.
+	 * The mmap write lock protects both the VMA and the brk bounds. */
+	if (vma->vm_start < mm->brk && vma->vm_end > mm->start_brk) {
+		mmap_write_unlock(mm);
+		ret = -EOPNOTSUPP;
+		goto err_unpin;
+	}
 	/*
 	 * IT MUST BE PLAIN PROCESS MEMORY BEFORE WE RETYPE IT.
 	 *

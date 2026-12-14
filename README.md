@@ -180,6 +180,11 @@ hardware not listed are wanted, and a **failure** is worth more than a success.
 
 ## Known issues
 
+- The guest refuses registrations that would convert the process break
+  heap into device memory. Use a dedicated mapping or copy the data.
+  Partial registration in other anonymous mappings can still affect
+  adjacent pages. See [issue #6](https://github.com/reindertpelsma/nvkvm-pv/issues/6).
+
 - **NVIDIA's own X driver (the DDX) cannot be used in the guest** — it asks
   about the *host's* physical displays. Ordinary desktops are unaffected.
 - **One rare crash is unexplained.** A GL client took a guest down once and has
