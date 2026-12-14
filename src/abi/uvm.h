@@ -192,6 +192,19 @@ struct uvm_migrate_params {
 	__u32 reserved;
 };
 
+/* NVIDIA 595.91.07 uvm_ioctl.h. Used only for the local fallback reply.
+ * Keep the forwarded request size independent of this userspace layout. */
+struct uvm_migrate_595_params {
+	__u64 base, length;
+	struct uvm_uuid destination;
+	__u32 flags, padding;
+	__u64 semaphore_address;
+	__u32 semaphore_payload;
+	__s32 cpu_numa_node;
+	__u64 user_space_start, user_space_length;
+	__u32 rm_status;
+};
+
 struct uvm_set_preferred_location_params {
 	__u64 requested_base;
 	__u64 length;

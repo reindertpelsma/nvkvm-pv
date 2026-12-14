@@ -1790,6 +1790,23 @@ static long nvkvm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 	}
 
+	/* The pinned fallback cannot migrate. A successful asynchronous reply
+	 * would leave the stream waiting for a semaphore that nobody signals.
+	 * Write only the real driver's status field, outside the shorter
+	 * transport prefix. Never access the supplied semaphore address. */
+	if (ctx->dev_id == NVKVM_DEV_UVM && cmd == UVM_MIGRATE &&
+	    !strcmp(nvkvm.driver_version, "595.91.07") && params_buf &&
+	    param_size >= sizeof(struct uvm_migrate_params)) {
+		struct uvm_migrate_params *p = params_buf;
+		struct uvm_migrate_595_params __user *reply = uparams;
+
+		BUILD_BUG_ON(offsetof(struct uvm_migrate_595_params, rm_status) != 72);
+		if (nvkvm_uvm_ext_covers(ctx, p->base, p->length)) {
+			kfree(params_buf);
+			return put_user(NV_ERR_NOT_SUPPORTED, &reply->rm_status);
+		}
+	}
+
 	/*
 	 * nvidia-smi process enumeration (GET_PIDS): synthesize from our session
 	 * table instead of forwarding — the host RM can't see the guest's pids
