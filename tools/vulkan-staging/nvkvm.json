@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.0.0",
+  "layer": {
+    "name": "VK_LAYER_NVKVM_staging",
+    "type": "GLOBAL",
+    "library_path": "./libnvkvm_staging.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Use staging copies on nvkvm guests without safe host pointer import"
+  }
+}

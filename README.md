@@ -190,6 +190,10 @@ hardware not listed are wanted, and a **failure** is worth more than a success.
 - **Frameworks that pin large host buffers pay a penalty** (250–350 MB/s vs
   12–17 GB/s, 2 GiB cap per registration). Stock vLLM starts and runs.
 
+- FFmpeg can fail when it imports frames from the process heap.
+  The optional [Vulkan staging layer](tools/vulkan-staging/README.md)
+  lets FFmpeg copy the frames instead. The copies can reduce throughput.
+
 [All of them, with numbers](docs/internal/known-limitations.md).
 
 ## Documentation
