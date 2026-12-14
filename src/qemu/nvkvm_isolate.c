@@ -2445,8 +2445,10 @@ int nvkvm_isolate_kill(struct nvkvm_isolate_table *t, uint32_t isolate_id)
 	 * nvkvm_isolate_table_fini(), so forget_isolate() returns at its !p
 	 * guard rather than touching freed memory.
 	 */
-	if (t->nv)
+	if (t->nv) {
+		vram_exit(&((VirtIONvgpu *)t->nv)->vram, isolate_id);
 		nvkvm_present_forget_isolate((VirtIONvgpu *)t->nv, isolate_id);
+	}
 
 	NVKVM_DBG( "nvkvm_isolate: killed isolate %u\n", isolate_id);
 	return 0;

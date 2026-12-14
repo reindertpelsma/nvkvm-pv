@@ -1,5 +1,6 @@
 # Compiled unit-test binaries
 test_objects
+test_vram
 test_handle
 test_isolate
 test_tables

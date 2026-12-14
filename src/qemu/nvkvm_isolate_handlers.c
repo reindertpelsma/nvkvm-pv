@@ -4046,6 +4046,17 @@ int nvkvm_req_ioctl_on_isolate(VirtIONvgpu *nv,
 		}
 	}
 
+	VramRequest vr = {0};
+	bool account = nv->vram.limit && _IOC_TYPE(req->cmd) == 'F';
+	if (account && !vram_begin(&nv->vram, &vr, req->isolate_id,
+				   _IOC_NR(req->cmd), param_buf, req->param_size,
+				   aux_buf, req->aux_size)) {
+		resp->retval = 0;
+		resp->status = 0;
+		resp->nvstatus = 0x51;
+		resp->fault_addr = 0;
+		return 0;
+	}
 	int ret = nvkvm_isolate_ioctl(&nv->isolates,
 				      req->isolate_id,
 				      req->handle_id,
@@ -4055,6 +4066,8 @@ int nvkvm_req_ioctl_on_isolate(VirtIONvgpu *nv,
 				      req->flags,
 				      &nvstatus,
 				      &fault_addr);
+	if (account)
+		vram_end(&nv->vram, &vr, ret == 0 && !nvstatus);
 
 	/*
 	 * Close out the reservation.  The offsets are the inner NVKMS params

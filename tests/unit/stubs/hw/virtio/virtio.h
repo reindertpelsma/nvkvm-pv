@@ -24,6 +24,9 @@ typedef struct VirtQueueElement { int _dummy; } VirtQueueElement;
 #define OBJECT_CHECK(t, o, n) ((t *)(o))
 
 /* GLib memory stubs */
+#ifdef NVKVM_TEST_GLIB
+#include <glib.h>
+#else
 #define g_new0(T, n)      ((T *)calloc((size_t)(n), sizeof(T)))
 #define g_free(p)         free(p)
 #define g_realloc(p, s)   realloc((p), (size_t)(s))
@@ -35,5 +38,6 @@ typedef struct VirtQueueElement { int _dummy; } VirtQueueElement;
 #define g_malloc0(s)      calloc(1, (size_t)(s))
 #define g_strdup(s)       strdup(s)
 #define g_strlcpy(d, s, n) ((size_t)snprintf((d), (n), "%s", (s)))
+#endif
 
 #endif /* QEMU_VIRTIO_STUB_H */

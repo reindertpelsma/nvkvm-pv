@@ -68,6 +68,7 @@
 #include "../../src/abi/uvm.h"
 #include "nvkvm_handle.h"
 #include "nvkvm_isolate.h"
+#include "nvkvm_vram.h"
 
 /* ── Device constants ────────────────────────────────────────────────────── */
 
@@ -297,6 +298,10 @@ typedef struct VirtIONvgpu {
 	 * NVKMS device + ioctl attack surface. QEMU enforces it (rejects those
 	 * device opens + ioctls) regardless of the untrusted guest. */
 	bool                graphics;
+	uint32_t            vram_mib;
+	char               *vram_pool;
+	int                 vram_fd;
+	VramPool            vram;
 
 	/*
 	 * The isolation mode actually in force, resolved at realize (mode `auto`

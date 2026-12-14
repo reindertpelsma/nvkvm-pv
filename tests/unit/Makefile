@@ -46,6 +46,16 @@ CTRL_GATE_DEPS = ../../src/qemu/nvkvm_ctrl_allowlist.h
 
 all: test_objects test_handle mock_stub test_isolate test_tables test_open_scm test_ctrl_gate test_nvkms_allowlist test_stub_ptr_sanitize test_kvm_slot test_stub_window test_drm_devinfo test_r1_type_dev test_transport_ready test_relay_state test_relay_clip test_relay_wiring test_relay_bufmap test_uidmap
 
+all run: test_vram
+
+test_objects test_handle test_isolate test_vram: private CFLAGS += -DNVKVM_TEST_GLIB $(shell pkg-config --cflags glib-2.0)
+test_objects test_handle test_isolate test_vram: private LDFLAGS += $(shell pkg-config --libs glib-2.0)
+test_objects test_handle: private CFLAGS += -D_GNU_SOURCE
+test_objects test_handle test_isolate test_vram: ../../src/qemu/nvkvm_vram.h
+
+test_vram: test_vram.c
+	$(CC) $(CFLAGS) -o $@ test_vram.c $(LDFLAGS)
+
 test_objects: $(OBJECTS_SRCS)
 	$(CC) $(CFLAGS) -o $@ $(OBJECTS_SRCS) $(LDFLAGS)
 
@@ -220,6 +230,7 @@ test_relay_wiring: test_relay_wiring.c relay_state_helpers.inc \
 # pins the case counts and catches a suite that silently stops building.
 run: test_objects test_handle test_isolate test_tables test_open_scm test_ctrl_gate test_nvkms_allowlist test_stub_ptr_sanitize test_kvm_slot test_stub_window test_drm_devinfo test_r1_type_dev test_transport_ready test_relay_state test_relay_clip test_relay_wiring test_uidmap
 	./test_objects
+	./test_vram
 	./test_dispatch
 	./test_frontend
 	./test_handle
@@ -250,6 +261,7 @@ check:
 	@bash run_tests.sh
 
 clean:
+	rm -f test_vram
 	rm -f test_uidmap test_objects test_handle mock_stub test_isolate test_tables test_open_scm test_ctrl_gate test_nvkms_allowlist test_stub_ptr_sanitize test_kvm_slot test_stub_window test_drm_devinfo test_r1_type_dev test_relay_state test_relay_clip test_relay_wiring test_relay_bufmap \
 	      stub_sanitize.inc kvm_slot_pool.inc stub_window.inc win_alloc.inc \
 	      drm_param_structs.inc r1_type_dev.inc r1_stub_type_dev.inc \

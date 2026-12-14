@@ -70,6 +70,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install GLib for device accounting tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libglib2.0-dev pkg-config
 
       - name: guest UVM and KMS ordering wiring
         run: python3 tests/guest_wiring_test.py
@@ -154,7 +156,7 @@ jobs:
       # compiler reproduces the original blind spot.  gcc-14 is the oldest
       # compiler that treats an implicit declaration as an error by default.
       - name: install gcc-14
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-14
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-14 libglib2.0-dev pkg-config
 
       - name: syntax check (default gcc)
         run: bash tests/qemu_syntax_check.sh
