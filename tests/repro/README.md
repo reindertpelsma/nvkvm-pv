@@ -7,6 +7,7 @@ the driver's, not nvkvm's.
 
 | file | builds with | what it isolates |
 |---|---|---|
+| `managed_prefetch.c` | `cc -O2 -I/usr/local/cuda/include managed_prefetch.c -L/usr/local/cuda/lib64 -lcudart -o prefetch` | CUDA 13 prefetch in both directions. Run `timeout -k 3 30 ./prefetch`. The pinned fallback does not migrate pages. |
 | `vk_create_device.c` | `cc -o vkdev vk_create_device.c -lvulkan` | `vkCreateDevice` failing on Hopper (`VK_ERROR_DEVICE_LOST`) while enumeration succeeds |
 | `opencl_correctness.c` | `cc -O2 -o clcorr opencl_correctness.c -lOpenCL` | OpenCL host-shared memory paths: `ALLOC_HOST_PTR`, `USE_HOST_PTR`, repeated map/unmap, `CL_UNORM_INT8` images |
 | `opencl_input_visibility.c` | `cc -O2 -o clvis opencl_input_visibility.c -lOpenCL` | whether the guest CPU and the GPU see the *same* memory, and what makes them diverge |

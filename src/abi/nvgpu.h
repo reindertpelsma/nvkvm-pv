@@ -38,7 +38,7 @@ typedef __u64 nvp64_t;        /* NvP64 — 64-bit pointer-as-integer   */
 /* ── RM status codes ─────────────────────────────────────────────────────── */
 
 #define NV_OK                   0x00000000U
-#define NV_ERR_NOT_SUPPORTED    0x00000057U
+#define NV_ERR_NOT_SUPPORTED    0x00000056U
 
 /* ── Object class IDs ────────────────────────────────────────────────────── */
 
