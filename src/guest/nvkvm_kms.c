@@ -1273,6 +1273,12 @@ int nvkvm_kms_init(struct drm_device *ddev)
 	struct nvkvm_kms *kms;
 	int ret;
 
+	/* Managed actions run in reverse order. Mode cleanup walks the
+	 * connector and pipe embedded in kms, so register their storage
+	 * first. Keep the allocation check below the mode configuration
+	 * setup because the render-only fallback still registers ddev.
+	 */
+	kms = drmm_kzalloc(ddev, sizeof(*kms), GFP_KERNEL);
 	ret = drmm_mode_config_init(ddev);
 	if (ret)
 		return ret;
@@ -1295,7 +1301,6 @@ int nvkvm_kms_init(struct drm_device *ddev)
 	if (ret)
 		return ret;
 
-	kms = drmm_kzalloc(ddev, sizeof(*kms), GFP_KERNEL);
 	if (!kms)
 		return -ENOMEM;
 
