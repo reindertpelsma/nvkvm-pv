@@ -1,0 +1,52 @@
+Subject: [PATCH 13/13] accel/kvm: contain a permanent KVM_RUN EFAULT on arm64
+
+0010 retries for 3 s and then lets the VM die.  On arm64 some of these faults
+never clear: KVM maps an NVIDIA device page as Device memory, and an access the
+architecture forbids there faults at stage 2 every time.  Inject an external
+data abort instead, so that the guest kernel ends the offending program.
+With NVKVM_DEBUG set, also dump the vCPU registers at the first fault.
+---
+diff --git a/accel/kvm/kvm-all.c b/accel/kvm/kvm-all.c
+--- a/accel/kvm/kvm-all.c
++++ b/accel/kvm/kvm-all.c
+@@ -3524,11 +3524,40 @@
+                         fprintf(stderr, "nvkvm: KVM_RUN EFAULT -- mapping not "
+                                 "resolvable yet, retrying up to %d ms\n",
+                                 NVKVM_EFAULT_BUDGET_MS);
++                        if (getenv("NVKVM_DEBUG")) {
++                            bql_lock();
++                            cpu_synchronize_state(cpu);
++                            cpu_dump_state(cpu, stderr, 0);
++                            bql_unlock();
++                        }
+                     }
+                     g_usleep(NVKVM_EFAULT_STEP_MS * 1000);
+                     nvkvm_efault_ms += NVKVM_EFAULT_STEP_MS;
+                     continue;
+                 }
++#if defined(TARGET_AARCH64)
++                /*
++                 * nvkvm: it did not clear.  On arm64 KVM maps a device page
++                 * strictly, so an access the hardware rejects there (for
++                 * example a misaligned one) returns EFAULT for ever.  Hand the
++                 * guest an external data abort for the faulting access: its
++                 * kernel then kills the one program, not the whole VM.
++                 */
++                if (run_ret == -EFAULT &&
++                    kvm_check_extension(cpu->kvm_state,
++                                        KVM_CAP_ARM_INJECT_EXT_DABT) > 0) {
++                    struct kvm_vcpu_events events = { };
++
++                    events.exception.ext_dabt_pending = 1;
++                    if (!kvm_vcpu_ioctl(cpu, KVM_SET_VCPU_EVENTS, &events)) {
++                        fprintf(stderr, "nvkvm: KVM_RUN EFAULT persisted for "
++                                "%d ms -- reported to the guest as a memory "
++                                "error\n", nvkvm_efault_ms);
++                        nvkvm_efault_ms = 0;
++                        continue;
++                    }
++                }
++#endif
+                 if (run_ret == -EFAULT) {
+                     fprintf(stderr, "nvkvm: KVM_RUN EFAULT persisted for %d ms "
+                             "-- giving up\n", nvkvm_efault_ms);

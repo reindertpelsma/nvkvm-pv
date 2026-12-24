@@ -3,7 +3,7 @@
 #                 minimal KVM-only QEMU binary at /opt/qemu-nvkvm.
 #
 # This script is a CONVENIENCE, not the mechanism.  Everything it does to
-# upstream QEMU is twelve patch files in patches/, applied with `git apply`;
+# upstream QEMU is thirteen patch files in patches/, applied with `git apply`;
 # everything it adds is a file copy.  docs/howto/build.md walks the identical
 # sequence by hand, and you can follow it instead of running this — that is the
 # point of keeping the delta as patches rather than as sed expressions.
@@ -363,7 +363,7 @@ fi
 # Added with the 9.2.0 -> 11.1.1 bump, because the failure it catches is the
 # single most likely way to hit this upgrade badly.  The clone above is skipped
 # whenever $QEMU_SRC merely EXISTS, so a box that built the old QEMU keeps its
-# 9.2.0 tree, every one of the twelve patches then fails to apply, and the
+# 9.2.0 tree, every one of the thirteen patches then fails to apply, and the
 # error you get blames the patches.
 #
 # IT NOW CHECKS THE COMMIT, NOT THE TAG, and the difference is the whole point.
@@ -408,7 +408,7 @@ skipped whenever the directory exists.  Remove it and re-run:
     rm -rf $QEMU_SRC && $0 --force
 
 If you meant to build a DIFFERENT QEMU, change QEMU_VERSION and QEMU_COMMIT
-together and re-check the twelve patches against it.  They are written against
+together and re-check the thirteen patches against it.  They are written against
 this commit and nothing else, and a patch that applies with fuzz to a different
 tree is how you get a QEMU that builds and then misbehaves under load.
 
@@ -418,9 +418,9 @@ fi
 
 # ── 3. Apply the QEMU patch series ────────────────────────────────────────
 #
-# Everything nvkvm changes in *upstream* QEMU lives in patches/ as twelve
+# Everything nvkvm changes in *upstream* QEMU lives in patches/ as thirteen
 # ordinary patch files.  "What does this do to my QEMU?" is therefore answered
-# by reading twelve diffs, not by reading this script and mentally executing the
+# by reading thirteen diffs, not by reading this script and mentally executing the
 # edits it generates.  Each patch carries a header saying why it exists;
 # patches/README.md is the index, and docs/howto/build.md walks the same steps
 # by hand.
