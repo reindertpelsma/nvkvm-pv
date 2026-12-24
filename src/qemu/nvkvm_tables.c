@@ -82,6 +82,20 @@ static void window_destroy_locked(struct nvkvm_gpa_window *w, int kvm_vm_fd);
  */
 static uint32_t tables_host_phys_bits(void)
 {
+#if defined(__aarch64__)
+	/* The largest guest-physical size KVM offers is the binding limit. */
+	{
+		int kfd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+
+		if (kfd >= 0) {
+			int b = ioctl(kfd, 0xAE03 /* KVM_CHECK_EXTENSION */,
+				      165UL /* KVM_CAP_ARM_VM_IPA_SIZE */);
+			close(kfd);
+			if (b >= 32 && b <= 52)
+				return (uint32_t)b;
+		}
+	}
+#endif
 #if defined(__x86_64__) || defined(__i386__)
 	uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
 

@@ -1,6 +1,6 @@
 # QEMU patches
 
-Everything nvkvm changes in **upstream QEMU** is in this directory: twelve
+Everything nvkvm changes in **upstream QEMU** is in this directory: thirteen
 patch files, against the `v11.1.1` tag
 (`5e35f26695645b20931e10d8567c7e0169e62c07`, released 2026-08-26). Nothing else
 in the QEMU tree is edited.
@@ -11,7 +11,7 @@ in the QEMU tree is edited.
 
 They exist as patches rather than as `sed` expressions in the build script for
 one reason: a `git apply` is replicable by hand and a `sed` replacement is not.
-A reader deciding whether to trust this can read twelve diffs; a maintainer
+A reader deciding whether to trust this can read thirteen diffs; a maintainer
 bumping the QEMU version resolves conflicts with ordinary tools instead of
 rewriting editing logic; and "is this tree already patched?" is answered by
 restoring the files the series touches to the tag and re-applying, rather than
@@ -32,6 +32,7 @@ comment made a patch apply twice.
 | `0010-kvm-retry-a-bare-KVM_RUN-EFAULT.patch` | `accel/kvm/kvm-all.c` | retries a bare `KVM_RUN` `EFAULT` for up to 3 s instead of killing the VM. An NVIDIA GPU mapping is `VM_IO\|VM_PFNMAP`, and `nv_fault()` returns `VM_FAULT_NOPAGE` **without installing a PTE** while the driver reinstates a revoked mapping; KVM turns that "come back later" into a fatal `EFAULT`. Measured clearing after **1465 ms** on the RTX 3050 laptop, which is why it looked permanent |
 | `0011-qapi-ui-add-the-nvkvm-broker-display-type.patch` | `qapi/ui.json` | adds `-display nvkvm-broker,socket=PATH`: the display, the input grab and the compositor connection move into a separate privileged process (`src/broker/`) and QEMU keeps one unix socket. Gated on `CONFIG_LINUX` |
 | `0012-hw-misc-build-the-nvkvm-broker-display-relay.patch` | `hw/misc/meson.build` | one line, adding `nvkvm_display_relay.c` to the list `0001` created. Note it is **not** gated on `CONFIG_OPENGL`: broker mode exists so a QEMU with no EGL can still display |
+| `0013-kvm-arm64-contain-a-permanent-KVM_RUN-EFAULT.patch` | `accel/kvm/kvm-all.c` | arm64 only: when 0010's 3 s budget runs out, injects an external data abort so the guest ends the offending program instead of the VM dying. Tested on GB10 with a misaligned store to a doorbell page |
 
 Each patch's commit message says *why* it is there. Read those before changing
 one — several of them record a measurement (a driver version, an error code)
@@ -39,7 +40,7 @@ that is the whole justification for the change.
 
 ## Which of these should stop existing
 
-Seven of the twelve carry `ui/` changes, and `ui/` is the surface we would most
+Seven of the thirteen carry `ui/` changes, and `ui/` is the surface we would most
 like to shed — it is generic front-end code, shared with every other QEMU user,
 and the part a reviewer has least reason to trust us with.
 

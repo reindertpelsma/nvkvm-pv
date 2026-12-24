@@ -974,7 +974,10 @@ int nvkvm_virtio_init(struct virtio_device *vdev, struct nvkvm_state *state)
 		return -EINVAL;
 	}
 
-	state->shm_base = ioremap(shm_addr, shm_len);
+	/* Host RAM, not registers.  On arm64 ioremap() gives Device memory, which
+	 * faults on the unaligned accesses memcpy() makes. */
+	state->shm_base = (void __iomem __force *)memremap(shm_addr, shm_len,
+							   MEMREMAP_WB);
 	if (!state->shm_base) {
 		dev_err(&vdev->dev, "nvkvm: failed to map shared memory\n");
 		vdev->config->del_vqs(vdev);
@@ -1006,7 +1009,7 @@ int nvkvm_virtio_init(struct virtio_device *vdev, struct nvkvm_state *state)
 void nvkvm_virtio_fini(struct nvkvm_state *state)
 {
 	if (state->shm_base) {
-		iounmap(state->shm_base);
+		memunmap((void __force *)state->shm_base);
 		state->shm_base = NULL;
 	}
 	if (state->vdev) {

@@ -262,6 +262,57 @@ static void part_b(void)
 		ok("a 16 MiB registration lands contiguously", good, detail);
 	}
 
+	/* ── A registration far above 2 GiB: the guest sends at most 1024
+	 * pieces, larger ones as the range grows.  60 GiB is 960 pieces of
+	 * 64 MiB.  Registering and freeing it over and over must neither break
+	 * the run nor eat the window: 40 rounds are 2.3 times its size. ───── */
+	win_reset(WIN_SIZE);
+	{
+		const uint64_t CHUNK = 64ULL << 20;
+		const uint64_t GVA   = 0x7f1122200000ULL;
+		bool good = true;
+		int  round;
+
+		for (round = 0; round < 40 && good; round++) {
+			uint64_t first = 0;
+			for (int i = 0; i < 960 && good; i++) {
+				uint64_t va = win_place_locked(&W,
+						GVA + i * CHUNK, CHUNK, true);
+				if (i == 0)
+					first = va;
+				good = va && va == first + i * CHUNK &&
+				       live_add(va, CHUNK);
+			}
+			for (int i = 0; i < 960 && good; i++) {
+				win_release_locked(&W, first + i * CHUNK - W.base,
+						   CHUNK);
+				live_del(first + i * CHUNK);
+			}
+		}
+		snprintf(detail, sizeof detail, "%d rounds, %u free extents",
+			 round, W.free_n);
+		ok("a 60 GiB registration is contiguous and reusable",
+		   good && W.free_n < NVKVM_WIN_RUN_MAX, detail);
+	}
+
+	/* ── Freed out of order, neighbours still merge back into one. ────── */
+	win_reset(WIN_SIZE);
+	{
+		uint64_t va[600];
+		bool good = true;
+
+		for (int i = 0; i < 600; i++)
+			good &= (va[i] = win_place_locked(&W, 0, PAGE, false)) != 0;
+		for (int i = 0; i < 600; i += 3)
+			win_release_locked(&W, va[i] - W.base, PAGE);
+		for (int i = 599; i >= 0; i--)
+			if (i % 3)
+				win_release_locked(&W, va[i] - W.base, PAGE);
+		snprintf(detail, sizeof detail, "%u extents left, cursor at %llu",
+			 W.free_n, (unsigned long long)W.cur);
+		ok("freed neighbours merge", good && !W.free_n && !W.cur, detail);
+	}
+
 	/* ── The same, INTERLEAVED with unrelated mappings.  This is the case
 	 * a greedy bump allocator gets wrong: two guest threads registering at
 	 * once, or any device mmap arriving mid-migration, would split the run

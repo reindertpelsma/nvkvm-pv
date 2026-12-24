@@ -32,22 +32,19 @@
 #include <linux/futex.h>
 #include <linux/elf.h>
 /*
- * x86-64 only, and deliberately so. The port surface is not the C in this file
- * -- it is stub_clone3.S, the inline syscall wrappers below, the self-relocation
- * code, the seccomp filter (AUDIT_ARCH_X86_64 plus an aarch64 syscall table that
- * differs structurally: no open, no fork), and the CPUID-based MAXPHYADDR probe
- * in nvkvm_tables.c.
+ * x86-64 and aarch64 only. The port surface is not the C in this file -- it is
+ * stub_clone3.S, the syscall wrappers in stub_freestanding.h, the
+ * self-relocation code, the seccomp AUDIT_ARCH, and the guest-physical-size
+ * probe in nvkvm_tables.c and nvkvm_mmap_host.c.
  *
- * The reason not to port is not effort, it is that it could not be TESTED:
- * nvkvm needs a host that can run KVM guests, and ARM nested virtualisation is
- * barely deployed. An architecture nobody can exercise is how a project ends up
- * with claims that quietly stop being true.
+ * aarch64 has been exercised on one machine, a GB10 (DGX Spark class) with
+ * 4 KiB pages and driver 580. Other arm64 hosts are untested.
  *
  * Failing here, loudly, beats failing later in scattered ways that read as
  * bugs rather than as an unsupported platform.
  */
-#if !defined(__x86_64__)
-#error "nvkvm: the isolate stub supports x86-64 hosts only. See the comment above this #error."
+#if !defined(__x86_64__) && !defined(__aarch64__)
+#error "nvkvm: the isolate stub supports x86-64 and aarch64 hosts only."
 #endif
 
 #include <asm/unistd.h>
@@ -222,8 +219,10 @@ struct kernel_sigaction {
 /* ELF types for self-relocation come from <linux/elf.h> (included above);
  * the DT_/R_X86_64_RELATIVE constants live in <linux/elf.h> too. */
 #ifdef NVKVM_STUB_SELF_RELOC
-#  ifndef R_X86_64_RELATIVE
-#    define R_X86_64_RELATIVE 8
+#  if defined(__aarch64__)
+#    define NVKVM_R_RELATIVE 1027  /* R_AARCH64_RELATIVE */
+#  else
+#    define NVKVM_R_RELATIVE 8     /* R_X86_64_RELATIVE */
 #  endif
 #endif
 
@@ -318,6 +317,18 @@ static struct fs_mutex uvm_local_lock = FS_MUTEX_INIT;
 
 /* ── Syscall wrappers (freestanding — return negative -errno) ───────────── */
 
+/* Free-running counter, used for statistics only. */
+static inline uint64_t stub_cycles(void)
+{
+#if defined(__aarch64__)
+	uint64_t v;
+	__asm__ volatile ("mrs %0, cntvct_el0" : "=r" (v));
+	return v;
+#else
+	return __builtin_ia32_rdtsc();
+#endif
+}
+
 static __attribute__((noreturn)) void stub_exit(int code)
 {
 	sc1(__NR_exit_group, code);
@@ -381,7 +392,11 @@ static long stub_openat(int dfd, const char *path, int flags)
 }
 
 #ifndef O_DIRECTORY
+#if defined(__aarch64__)
+#define O_DIRECTORY 0x4000   /* 0x10000 is O_DIRECT here */
+#else
 #define O_DIRECTORY 0x10000
+#endif
 #endif
 #ifndef O_PATH
 #define O_PATH 0x200000
@@ -487,8 +502,8 @@ static long stub_munmap(void *a, size_t l)
  * SIZE: 1 TiB.  The ceiling on live guest-directed bytes in one isolate is
  * the VM-wide sparse GPA window (128 GiB, nvkvm_mmap_host.c) -- nothing can
  * be mapped into an isolate without a GPA extent behind it -- and on top of
- * that QEMU reserves up to NVKVM_MIG_MAX_RANGE (2 GiB) of window VA per
- * in-flight OS-descriptor registration so the migration's 2 MiB chunks land
+ * that QEMU reserves up to twice the size (at least 2 GiB) of window VA per
+ * in-flight OS-descriptor registration so the migration's chunks land
  * contiguously.  1 TiB clears both with room to spare, so the window can
  * never become the binding constraint (a guest cannot turn "window full"
  * into a denial the 128 GiB GPA ceiling does not already impose).  It costs
@@ -586,12 +601,16 @@ static long stub_seccomp(unsigned int op, unsigned int fl, const void *arg)
  * x86_64 — if absent, returning from a signal handler delivers SIGSEGV.
  * We point sa_restorer at this 4-byte stub: `mov $15, %eax; syscall`
  * (SYS_rt_sigreturn). */
+#if defined(__aarch64__)
+extern void stub_sigreturn_trampoline(void);   /* stub_clone3.S */
+#else
 __attribute__((naked,unused)) static void stub_sigreturn_trampoline(void)
 {
 	__asm__ volatile (
 		"movl $15, %eax\n\t"   /* SYS_rt_sigreturn */
 		"syscall\n\t");
 }
+#endif
 
 static long stub_sigaction(int sig, const struct kernel_sigaction *act,
 			   struct kernel_sigaction *oact)
@@ -1820,9 +1839,9 @@ static void worker_thread(void *arg)
 		 * returns so a late interrupt lands on a no-op handler, not on
 		 * the post-processing/send path. */
 		worker_inflight_txn[slot] = job.txn_id;
-		uint64_t _tsc0 = __builtin_ia32_rdtsc();
+		uint64_t _tsc0 = stub_cycles();
 		long ret  = stub_ioctl(fd, job.cmd, job.param_buf);
-		uint64_t _dcyc = __builtin_ia32_rdtsc() - _tsc0;
+		uint64_t _dcyc = stub_cycles() - _tsc0;
 		worker_inflight_txn[slot] = 0;
 		/* DIAG: log slow forwarded ioctls (>2ms @ 2595MHz) — find the slow
 		 * cuMemcpyDtoH op in the stub. */
@@ -2652,6 +2671,9 @@ static void handle_realize_uvm_fd(struct isolate_cmd_realize_uvm_fd *cmd)
 
 	/* 4. UVM_INITIALIZE with recorded flags. */
 	struct stub_uvm_init init = { .flags = state.init_flags };
+#if defined(__aarch64__)
+	init.flags |= 0x2;   /* MULTI_PROCESS_SHARING_MODE, as QEMU forces too */
+#endif
 	long ir = stub_ioctl(uvm_fd, STUB_UVM_INITIALIZE, &init);
 	if (ir < 0 || init.rm_status != 0) {
 		resp.retval = init.rm_status ? 0 : (int32_t)ir;
@@ -2853,7 +2875,11 @@ union stub_cmd {
 
 static inline void ring_cpu_relax(void)
 {
+#if defined(__aarch64__)
+	__asm__ volatile ("yield" ::: "memory");
+#else
 	__builtin_ia32_pause();
+#endif
 }
 
 /* Reader-loop reentrancy guard (the guest pump keeps one enter_loop in flight,
@@ -3326,6 +3352,11 @@ static int stub_dispatch_cmd(union stub_cmd *c, struct msghdr *msg_hdr, long n)
  */
 /* Instruction capacity of the filter buffer below (audit F8-1). */
 #define NVKVM_SECCOMP_FILTER_MAX 96
+#if defined(__aarch64__)
+#define NVKVM_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#else
+#define NVKVM_AUDIT_ARCH AUDIT_ARCH_X86_64
+#endif
 static long apply_seccomp(void)
 {
 	/*
@@ -3396,7 +3427,7 @@ static long apply_seccomp(void)
 
 	/* Arch check */
 	EMIT(BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data, arch)));
-	EMIT(BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, AUDIT_ARCH_X86_64, 1, 0));
+	EMIT(BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, NVKVM_AUDIT_ARCH, 1, 0));
 	EMIT(BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_KILL_PROCESS));
 
 	/* Load nr */
@@ -3506,9 +3537,16 @@ static void apply_relocations(void)
 	 * the same trick musl's rcrt1.c uses for the same reason.
 	 */
 	Elf64_Dyn *dynp;
+	unsigned long base;
+#if defined(__aarch64__)
+	/* adrp/add for both: plain C would go through the unrelocated GOT. */
+	__asm__ ("adrp %0, _DYNAMIC\n\tadd %0, %0, :lo12:_DYNAMIC" : "=r" (dynp));
+	__asm__ ("adrp %0, __ehdr_start\n\tadd %0, %0, :lo12:__ehdr_start" : "=r" (base));
+#else
 	__asm__ volatile ("leaq _DYNAMIC(%%rip), %0" : "=r" (dynp));
+	base = (unsigned long)__ehdr_start;
+#endif
 	if (!dynp) return;
-	unsigned long base = (unsigned long)__ehdr_start;
 	Elf64_Dyn *dyn = dynp;
 	Elf64_Rela *rela = NULL;
 	size_t rela_sz = 0, rela_ent = sizeof(Elf64_Rela);
@@ -3523,7 +3561,7 @@ static void apply_relocations(void)
 	if (!rela) return;
 	for (size_t i = 0; i < rela_sz / rela_ent; i++) {
 		Elf64_Rela *r = (Elf64_Rela *)((char *)rela + i * rela_ent);
-		if (ELF64_R_TYPE(r->r_info) == R_X86_64_RELATIVE) {
+		if (ELF64_R_TYPE(r->r_info) == NVKVM_R_RELATIVE) {
 			uint64_t *target = (uint64_t *)(base + r->r_offset);
 			*target = base + r->r_addend;
 		}

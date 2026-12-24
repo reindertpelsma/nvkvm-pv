@@ -36,7 +36,9 @@
 #include <linux/delay.h>       /* msleep() — mapcount retry, see below */
 #include <linux/fs.h>          /* file_inode() — VMA type check below */
 #include <uapi/linux/magic.h>  /* TMPFS_MAGIC  — VMA type check below */
+#ifdef CONFIG_X86
 #include <asm/pgtable_types.h>
+#endif
 
 #include "nvkvm.h"
 
@@ -72,6 +74,14 @@ static void nvkvm_shared_remove_handle(__u32 handle_id);
  * range was freshly mapped, after a zap in the migrate path), before userspace
  * can have touched — and thus TLB-cached — them.  Callers must hold mmap lock.
  */
+#ifndef CONFIG_X86
+/* Only x86 PFN tracking downgrades the requested caching; elsewhere
+ * remap_pfn_range() keeps the write-back pgprot it was given. */
+void nvkvm_force_range_wb(struct mm_struct *mm,
+			  unsigned long start, unsigned long end)
+{
+}
+#else
 void nvkvm_force_range_wb(struct mm_struct *mm,
 			  unsigned long start, unsigned long end)
 {
@@ -114,7 +124,7 @@ void nvkvm_force_range_wb(struct mm_struct *mm,
 		set_pte(pte, __pte(v & ~(_PAGE_PCD | _PAGE_PWT | _PAGE_PAT)));
 	}
 }
-
+#endif /* CONFIG_X86 */
 
 const struct vm_operations_struct nvkvm_vm_ops = {
 	.open  = nvkvm_vma_open,
@@ -602,7 +612,7 @@ err_unlock:
 static unsigned long nvkvm_gva_pfn(struct mm_struct *mm, unsigned long gva)
 {
 	pgd_t *pgd; p4d_t *p4d; pud_t *pud; pmd_t *pmd; pte_t *pte;
-	unsigned long v;
+	pte_t entry;
 
 	pgd = pgd_offset(mm, gva);
 	if (pgd_none(*pgd) || pgd_bad(*pgd))
@@ -614,29 +624,27 @@ static unsigned long nvkvm_gva_pfn(struct mm_struct *mm, unsigned long gva)
 	if (pud_none(*pud))
 		return 0;
 	if (pud_leaf(*pud)) {
-		v = pud_val(*pud);
-		if (!(v & _PAGE_PRESENT))
+		if (!pud_present(*pud))
 			return 0;
-		return ((v & PTE_PFN_MASK) >> PAGE_SHIFT) +
+		return pud_pfn(*pud) +
 		       ((gva & ~PUD_MASK) >> PAGE_SHIFT);
 	}
 	pmd = pmd_offset(pud, gva);
 	if (pmd_none(*pmd))
 		return 0;
 	if (pmd_leaf(*pmd)) {
-		v = pmd_val(*pmd);
-		if (!(v & _PAGE_PRESENT))
+		if (!pmd_present(*pmd))
 			return 0;
-		return ((v & PTE_PFN_MASK) >> PAGE_SHIFT) +
+		return pmd_pfn(*pmd) +
 		       ((gva & ~PMD_MASK) >> PAGE_SHIFT);
 	}
 	pte = pte_offset_kernel(pmd, gva);
 	if (!pte)
 		return 0;
-	v = pte_val(*pte);
-	if (!(v & _PAGE_PRESENT))
+	entry = ptep_get(pte);
+	if (!pte_present(entry))
 		return 0;
-	return (v & PTE_PFN_MASK) >> PAGE_SHIFT;
+	return pte_pfn(entry);
 }
 
 /*
@@ -1469,6 +1477,27 @@ static bool nvkvm_vma_file_is_memory(struct vm_area_struct *vma)
 #define NVKVM_MIG_CHUNK   (2UL << 20)
 
 /*
+ * Every piece costs one memory handle, one descriptor in the isolate and one
+ * mmap token, and those tables are shared by the whole VM.  So bound the
+ * number of pieces, not the size: past 2 GiB the pieces grow instead.  QEMU
+ * sizes its contiguous reservation from the same number
+ * (NVKVM_WIN_RUN_CHUNKS), so the two must match.
+ *
+ * The result depends on nothing but the length: two processes registering the
+ * same shared object must cut it in the same places to find each other.
+ */
+#define NVKVM_MIG_MAX_CHUNKS 1024UL
+
+static unsigned long nvkvm_mig_chunk(unsigned long range_len)
+{
+	unsigned long chunk = NVKVM_MIG_CHUNK;
+
+	while (range_len > chunk * NVKVM_MIG_MAX_CHUNKS)
+		chunk <<= 1;
+	return chunk;
+}
+
+/*
  * ─── Object-keyed cross-process sharing (fork_both_register.c) ─────────────
  *
  * The mapcount guard below refuses to RELOCATE a range that is mapped more
@@ -1586,10 +1615,11 @@ static bool nvkvm_shared_fully_covered_locked(struct inode *inode,
 					      unsigned long pgoff_base,
 					      unsigned long range_len)
 {
+	unsigned long chunk = nvkvm_mig_chunk(range_len);
 	unsigned long coff;
 
-	for (coff = 0; coff < range_len; coff += NVKVM_MIG_CHUNK) {
-		unsigned long clen = min((unsigned long)NVKVM_MIG_CHUNK,
+	for (coff = 0; coff < range_len; coff += chunk) {
+		unsigned long clen = min(chunk,
 					 range_len - coff);
 		unsigned long pgoff = pgoff_base + (coff >> PAGE_SHIFT);
 		struct nvkvm_shared_range *sr;
@@ -1817,6 +1847,7 @@ static int nvkvm_cpu_pages_share_range(struct nvkvm_fd_ctx *ctx,
 	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	unsigned long coff, range_len = end - start;
+	unsigned long chunk = nvkvm_mig_chunk(range_len);
 	__u32 isolate_id = ctx->session ? ctx->session->isolate_id : 0;
 	bool cow_forced_write = false;
 	int ret;
@@ -1850,8 +1881,8 @@ static int nvkvm_cpu_pages_share_range(struct nvkvm_fd_ctx *ctx,
 					     : vma->vm_flags);
 	mmap_write_unlock(mm);
 
-	for (coff = 0; coff < range_len; coff += NVKVM_MIG_CHUNK) {
-		unsigned long clen = min((unsigned long)NVKVM_MIG_CHUNK,
+	for (coff = 0; coff < range_len; coff += chunk) {
+		unsigned long clen = min(chunk,
 					 range_len - coff);
 		unsigned long cbase = start + coff;
 		unsigned long pgoff = pgoff_base + (coff >> PAGE_SHIFT);
@@ -1970,21 +2001,16 @@ static int nvkvm_cpu_pages_share_range(struct nvkvm_fd_ctx *ctx,
  */
 
 /*
- * Largest range a single call will migrate.  This is no longer structural —
- * the loop is O(1) in memory — but a guest process should not be able to make
- * the guest kernel pin an unbounded amount in one ioctl, so the sanity check
- * stays.  2 GiB is derived from the host-side table this path actually
- * consumes: every chunk takes one entry in QEMU's fixed
- * NVKVM_ISO_MMAP_MAX = 8192 mmap-token table
- * (src/qemu/nvkvm_isolate_handlers.c), and that table is shared by every
- * isolate in the VM.  2 GiB / 2 MiB = 1024 tokens = 1/8 of it, so even eight
- * concurrent maximal registrations fit.  The same number keeps the
- * struct page * array at 4 MiB (kvmalloc, vmalloc-backed) and sits at 1/64 of
- * the 128 GiB sparse GPA window, so neither of those is the binding
- * constraint.  Measured: the host driver itself accepts >= 4 GiB, so this is a
- * guest-side policy limit, not a hardware one.
+ * There is no fixed ceiling on a registration.  The piece count is bounded
+ * (nvkvm_mig_chunk()), so the host-side tables do not grow with the size, and
+ * what is left is memory: more than the guest has can never be pinned, so
+ * refuse that before trying.  The host's GPA window is the other bound; QEMU
+ * enforces it and fails the call.
  */
-#define NVKVM_MIG_MAX_RANGE   (2ULL << 30)
+static bool nvkvm_mig_too_big(unsigned long len)
+{
+	return (len >> PAGE_SHIFT) > totalram_pages();
+}
 
 int nvkvm_cpu_pages_migrate_range(struct nvkvm_fd_ctx *ctx,
 				  __u64 gva, __u64 len, unsigned long prot)
@@ -1992,7 +2018,7 @@ int nvkvm_cpu_pages_migrate_range(struct nvkvm_fd_ctx *ctx,
 	unsigned long start = (unsigned long)gva & PAGE_MASK;
 	unsigned long end   = ((unsigned long)gva + len + PAGE_SIZE - 1) &
 			      PAGE_MASK;
-	unsigned long range_len, npages, coff;
+	unsigned long range_len, npages, coff, chunk;
 	unsigned long done_pages = 0;   /* pages already unpinned (migrated) */
 	unsigned long dup_peak = 0;     /* max bytes duplicated at any instant */
 	struct mm_struct *mm = current->mm;
@@ -2015,7 +2041,7 @@ int nvkvm_cpu_pages_migrate_range(struct nvkvm_fd_ctx *ctx,
 		return 0;
 	if (end < start)                  /* overflow */
 		return -EINVAL;
-	if (end - start > NVKVM_MIG_MAX_RANGE)   /* sanity, see the #define */
+	if (nvkvm_mig_too_big(end - start))
 		return -E2BIG;
 	if (!isolate_id)
 		return -ENOENT;
@@ -2069,6 +2095,7 @@ int nvkvm_cpu_pages_migrate_range(struct nvkvm_fd_ctx *ctx,
 
 	range_len = end - start;
 	npages    = range_len >> PAGE_SHIFT;
+	chunk     = nvkvm_mig_chunk(range_len);
 
 	pages = kvmalloc_array(npages, sizeof(*pages), GFP_KERNEL);
 	if (!pages) { ret = -ENOMEM; goto err_unpin; }
@@ -2340,6 +2367,9 @@ retry_mapcount:
 	for (i = 0; i < (unsigned long)got; i++) {
 		int mc = nvkvm_page_mapcount(pages[i]);
 
+		if (!(i & 0xffff))
+			cond_resched();
+
 		if ((unsigned long)mc > mc_allowed) {
 			if (is_shmem_obj &&
 			    mapcount_retries < NVKVM_MAPCOUNT_RETRY_MAX) {
@@ -2471,14 +2501,21 @@ retry_mapcount:
 	 * nothing in it is usable from CUDA until the call returns — so this
 	 * does not need to be atomic across the range, only across each chunk.
 	 */
-	for (coff = 0; coff < range_len; coff += NVKVM_MIG_CHUNK) {
-		unsigned long clen = min((unsigned long)NVKVM_MIG_CHUNK,
+	for (coff = 0; coff < range_len; coff += chunk) {
+		unsigned long clen = min(chunk,
 					 range_len - coff);
 		unsigned long cbase = start + coff;
 		__u32 handle = 0, token = 0;
 		__u64 gpa = 0;
 		unsigned long uoff;
 		struct nvkvm_cpu_page *cp;
+
+		/* A large range takes a while: let a killed process go. */
+		if (fatal_signal_pending(current)) {
+			ret = -EINTR;
+			goto err_unpin;
+		}
+		cond_resched();
 
 		ret = nvkvm_virtio_open_memory_handle(
 			(unsigned int)ctx->session->id, clen, &handle);

@@ -35,6 +35,11 @@ CFLAGS  := -O2 -g -std=c11 \
            -I../.. \
            -I../../src
 
+# libgcc's outline atomics need getauxval(), which a libc-free binary lacks.
+ifeq ($(shell $(CC) -dumpmachine | cut -d- -f1),aarch64)
+CFLAGS += -mno-outline-atomics
+endif
+
 LDFLAGS := -nostdlib -static-pie -Wl,-z,relro,-z,now
 
 TARGET  := nvkvm_stub

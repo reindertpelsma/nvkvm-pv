@@ -149,6 +149,21 @@ uint32_t nvkvm_host_phys_bits(void)
 	if (cached)
 		return cached;
 
+#if defined(__aarch64__)
+	/* The largest guest-physical size KVM offers is the binding limit. */
+	{
+		int kfd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+
+		if (kfd >= 0) {
+			int b = ioctl(kfd, 0xAE03 /* KVM_CHECK_EXTENSION */,
+				      165UL /* KVM_CAP_ARM_VM_IPA_SIZE */);
+			close(kfd);
+			if (b >= 32 && b <= 52)
+				return cached = (uint32_t)b;
+		}
+	}
+#endif
+
 #if defined(__x86_64__) || defined(__i386__)
 	{
 		uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;

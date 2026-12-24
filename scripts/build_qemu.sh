@@ -3,12 +3,12 @@
 #                 minimal KVM-only QEMU binary at /opt/qemu-nvkvm.
 #
 # This script is a CONVENIENCE, not the mechanism.  Everything it does to
-# upstream QEMU is twelve patch files in patches/, applied with `git apply`;
+# upstream QEMU is thirteen patch files in patches/, applied with `git apply`;
 # everything it adds is a file copy.  docs/howto/build.md walks the identical
 # sequence by hand, and you can follow it instead of running this — that is the
 # point of keeping the delta as patches rather than as sed expressions.
 #
-# Guarded: if /opt/qemu-nvkvm/bin/qemu-system-x86_64 already exists the script
+# Guarded: if /opt/qemu-nvkvm/bin/qemu-system-${_arch} already exists the script
 # prints a message and exits successfully WITHOUT rebuilding anything.  Pass
 # --force to rebuild over an existing install -- you need it after editing
 # anything under src/qemu/ or src/common/.
@@ -37,10 +37,10 @@ QEMU_PREFIX="${NVKVM_QEMU_PREFIX:-$NVKVM_BASE/qemu-nvkvm}"
 # Checked here as well as at compile time so the failure arrives in one line,
 # before ~10 minutes of QEMU build, rather than as a wall of assembler errors.
 _arch="$(uname -m)"
-if [ "$_arch" != "x86_64" ]; then
-    echo "build_qemu.sh: unsupported host architecture '$_arch' -- nvkvm is x86-64 only." >&2
-    echo "  The isolate stub uses x86-64 assembly, x86-64 syscall numbers, an" >&2
-    echo "  AUDIT_ARCH_X86_64 seccomp filter and a CPUID-based MAXPHYADDR probe." >&2
+if [ "$_arch" != "x86_64" ] && [ "$_arch" != "aarch64" ]; then
+    echo "build_qemu.sh: unsupported host architecture '$_arch' -- nvkvm supports x86_64 and aarch64." >&2
+    echo "  The isolate stub needs per-architecture assembly, syscall wrappers, a" >&2
+    echo "  seccomp AUDIT_ARCH and a guest-physical-size probe." >&2
     echo "  This is a deliberate limit, not an oversight: see src/stub/nvkvm_stub.c." >&2
     exit 1
 fi
@@ -98,10 +98,10 @@ nvkvm_build_stamp() {
 STAMP_FILE="$QEMU_PREFIX/.nvkvm-build-stamp"
 WANT_STAMP="$(nvkvm_build_stamp)"
 
-if [ -x "$QEMU_PREFIX/bin/qemu-system-x86_64" ] && [ "$NVKVM_FORCE" -eq 0 ]; then
+if [ -x "$QEMU_PREFIX/bin/qemu-system-${_arch}" ] && [ "$NVKVM_FORCE" -eq 0 ]; then
     HAVE_STAMP="$(cat "$STAMP_FILE" 2>/dev/null || true)"
     if [ -n "$HAVE_STAMP" ] && [ "$HAVE_STAMP" = "$WANT_STAMP" ]; then
-        echo "INFO: $QEMU_PREFIX/bin/qemu-system-x86_64 is current for these sources — skipping build."
+        echo "INFO: $QEMU_PREFIX/bin/qemu-system-${_arch} is current for these sources — skipping build."
         exit 0
     fi
     if [ -z "$HAVE_STAMP" ]; then
@@ -363,7 +363,7 @@ fi
 # Added with the 9.2.0 -> 11.1.1 bump, because the failure it catches is the
 # single most likely way to hit this upgrade badly.  The clone above is skipped
 # whenever $QEMU_SRC merely EXISTS, so a box that built the old QEMU keeps its
-# 9.2.0 tree, every one of the twelve patches then fails to apply, and the
+# 9.2.0 tree, every one of the thirteen patches then fails to apply, and the
 # error you get blames the patches.
 #
 # IT NOW CHECKS THE COMMIT, NOT THE TAG, and the difference is the whole point.
@@ -408,7 +408,7 @@ skipped whenever the directory exists.  Remove it and re-run:
     rm -rf $QEMU_SRC && $0 --force
 
 If you meant to build a DIFFERENT QEMU, change QEMU_VERSION and QEMU_COMMIT
-together and re-check the twelve patches against it.  They are written against
+together and re-check the thirteen patches against it.  They are written against
 this commit and nothing else, and a patch that applies with fuzz to a different
 tree is how you get a QEMU that builds and then misbehaves under load.
 
@@ -418,9 +418,9 @@ fi
 
 # ── 3. Apply the QEMU patch series ────────────────────────────────────────
 #
-# Everything nvkvm changes in *upstream* QEMU lives in patches/ as twelve
+# Everything nvkvm changes in *upstream* QEMU lives in patches/ as thirteen
 # ordinary patch files.  "What does this do to my QEMU?" is therefore answered
-# by reading twelve diffs, not by reading this script and mentally executing the
+# by reading thirteen diffs, not by reading this script and mentally executing the
 # edits it generates.  Each patch carries a header saying why it exists;
 # patches/README.md is the index, and docs/howto/build.md walks the same steps
 # by hand.
@@ -617,10 +617,10 @@ if [ "${NVKVM_QEMU_UI:-0}" = "1" ]; then
 else
     NVKVM_UI_FLAGS="--disable-sdl --disable-gtk"
 fi
-echo "[7/9] Configuring QEMU (target: x86_64-softmmu, KVM only)..."
+echo "[7/9] Configuring QEMU (target: ${_arch}-softmmu, KVM only)..."
 cd "$QEMU_SRC"
 ./configure \
-    --target-list=x86_64-softmmu \
+    --target-list="${_arch}-softmmu" \
     --enable-kvm \
     --disable-werror \
     $NVKVM_UI_FLAGS \
@@ -653,4 +653,4 @@ echo ""
 printf '%s\n' "$WANT_STAMP" > "$STAMP_FILE" 2>/dev/null || \
     echo "WARN: could not write $STAMP_FILE; the next run will rebuild rather than trust this binary."
 echo "=== Build complete ==="
-echo "Binary: $QEMU_PREFIX/bin/qemu-system-x86_64"
+echo "Binary: $QEMU_PREFIX/bin/qemu-system-${_arch}"
