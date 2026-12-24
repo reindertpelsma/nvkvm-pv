@@ -15,7 +15,7 @@
  * No TLS.  fault_addr tracking lives in a per-worker slot indexed by the
  * worker's own thread id stash, not glibc TLS.
  *
- * x86_64 only — aarch64 can be added later.
+ * x86_64 and aarch64.
  */
 #ifndef NVKVM_STUB_FREESTANDING_H
 #define NVKVM_STUB_FREESTANDING_H
@@ -23,9 +23,38 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <linux/futex.h>
+#include <asm/unistd.h>
 
 /* ── Inline syscalls — kernel convention: negative return = -errno ──────── */
 
+#if defined(__aarch64__)
+/* aarch64: number in x8, arguments in x0-x5, result in x0; nothing else is
+ * clobbered.  Unused argument registers are simply passed as 0. */
+static inline long sc6(long n, long a, long b, long c, long d, long e, long f)
+{
+	register long x8 __asm__("x8") = n;
+	register long x0 __asm__("x0") = a;
+	register long x1 __asm__("x1") = b;
+	register long x2 __asm__("x2") = c;
+	register long x3 __asm__("x3") = d;
+	register long x4 __asm__("x4") = e;
+	register long x5 __asm__("x5") = f;
+	__asm__ volatile ("svc #0"
+		: "+r"(x0)
+		: "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+		: "memory", "cc");
+	return x0;
+}
+static inline long sc0(long n) { return sc6(n, 0, 0, 0, 0, 0, 0); }
+static inline long sc1(long n, long a) { return sc6(n, a, 0, 0, 0, 0, 0); }
+static inline long sc2(long n, long a, long b) { return sc6(n, a, b, 0, 0, 0, 0); }
+static inline long sc3(long n, long a, long b, long c)
+{ return sc6(n, a, b, c, 0, 0, 0); }
+static inline long sc4(long n, long a, long b, long c, long d)
+{ return sc6(n, a, b, c, d, 0, 0); }
+static inline long sc5(long n, long a, long b, long c, long d, long e)
+{ return sc6(n, a, b, c, d, e, 0); }
+#else
 static inline long sc0(long n)
 {
 	long r;
@@ -85,6 +114,7 @@ static inline long sc6(long n, long a, long b, long c, long d, long e, long f)
 		: "rcx", "r11", "memory");
 	return r;
 }
+#endif
 
 /* ── Futex-based mutex / cond ───────────────────────────────────────────── */
 
@@ -104,7 +134,7 @@ static inline void fs_mutex_lock(struct fs_mutex *m)
 		int prev = __atomic_exchange_n(&m->v, 2, __ATOMIC_ACQUIRE);
 		if (prev == 0)
 			return;
-		sc6(202 /*SYS_futex*/, (long)&m->v, FUTEX_WAIT_PRIVATE,
+		sc6(__NR_futex, (long)&m->v, FUTEX_WAIT_PRIVATE,
 		    2, 0, 0, 0);
 	}
 }
@@ -113,7 +143,7 @@ static inline void fs_mutex_unlock(struct fs_mutex *m)
 {
 	int prev = __atomic_exchange_n(&m->v, 0, __ATOMIC_RELEASE);
 	if (prev == 2)
-		sc6(202 /*SYS_futex*/, (long)&m->v, FUTEX_WAKE_PRIVATE,
+		sc6(__NR_futex, (long)&m->v, FUTEX_WAKE_PRIVATE,
 		    1, 0, 0, 0);
 }
 
@@ -126,7 +156,7 @@ static inline void fs_cond_wait(struct fs_cond *c, struct fs_mutex *m)
 {
 	uint32_t gen = __atomic_load_n(&c->gen, __ATOMIC_RELAXED);
 	fs_mutex_unlock(m);
-	sc6(202 /*SYS_futex*/, (long)&c->gen, FUTEX_WAIT_PRIVATE,
+	sc6(__NR_futex, (long)&c->gen, FUTEX_WAIT_PRIVATE,
 	    (long)gen, 0, 0, 0);
 	fs_mutex_lock(m);
 }
@@ -134,14 +164,14 @@ static inline void fs_cond_wait(struct fs_cond *c, struct fs_mutex *m)
 static inline void fs_cond_signal(struct fs_cond *c)
 {
 	__atomic_fetch_add(&c->gen, 1, __ATOMIC_RELEASE);
-	sc6(202 /*SYS_futex*/, (long)&c->gen, FUTEX_WAKE_PRIVATE,
+	sc6(__NR_futex, (long)&c->gen, FUTEX_WAKE_PRIVATE,
 	    1, 0, 0, 0);
 }
 
 static inline void fs_cond_broadcast(struct fs_cond *c)
 {
 	__atomic_fetch_add(&c->gen, 1, __ATOMIC_RELEASE);
-	sc6(202 /*SYS_futex*/, (long)&c->gen, FUTEX_WAKE_PRIVATE,
+	sc6(__NR_futex, (long)&c->gen, FUTEX_WAKE_PRIVATE,
 	    0x7fffffff, 0, 0, 0);
 }
 
@@ -156,12 +186,12 @@ static inline void fs_once(struct fs_once *o, void (*fn)(void))
 					__ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
 		fn();
 		__atomic_store_n(&o->v, 2, __ATOMIC_RELEASE);
-		sc6(202 /*SYS_futex*/, (long)&o->v, FUTEX_WAKE_PRIVATE,
+		sc6(__NR_futex, (long)&o->v, FUTEX_WAKE_PRIVATE,
 		    0x7fffffff, 0, 0, 0);
 		return;
 	}
 	while (__atomic_load_n(&o->v, __ATOMIC_ACQUIRE) != 2)
-		sc6(202 /*SYS_futex*/, (long)&o->v, FUTEX_WAIT_PRIVATE,
+		sc6(__NR_futex, (long)&o->v, FUTEX_WAIT_PRIVATE,
 		    1, 0, 0, 0);
 }
 
@@ -358,7 +388,7 @@ static inline int fs_dprintf(int fd, const char *fmt, ...)
 	(void)fs_vformat(&s, fmt, ap);
 	__builtin_va_end(ap);
 	size_t out = (s.pos < sizeof(buf) - 1) ? s.pos : (sizeof(buf) - 1);
-	long r = sc3(1 /*SYS_write*/, (long)fd, (long)buf, (long)out);
+	long r = sc3(__NR_write, (long)fd, (long)buf, (long)out);
 	return (int)r;
 }
 

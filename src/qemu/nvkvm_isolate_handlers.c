@@ -2833,6 +2833,24 @@ int nvkvm_req_ioctl_on_isolate(VirtIONvgpu *nv,
 			 * recorded, so a recycled id never inherits ownership. */
 			if (req->cmd == 0x30000001 /* UVM_INITIALIZE */)
 				nvkvm_uvm_va_purge_handle(req->handle_id);
+#if defined(__aarch64__)
+			/* Coherent hosts (GB10, Grace) let the GPU walk the CPU
+			 * page tables of the process that owns the va_space, so
+			 * CUDA hands it raw program addresses.  Here that process
+			 * is on the host and guest addresses mean nothing in it.
+			 * MULTI_PROCESS_SHARING_MODE detaches the va_space from
+			 * any mm; UVM then reports pageable access as unsupported
+			 * and CUDA stages its copies.  gVisor's nvproxy does the
+			 * same.  Set here so that the guest cannot opt out. */
+			if (req->cmd == 0x30000001 && param_buf &&
+			    req->param_size >= 8) {
+				uint64_t fl;
+
+				memcpy(&fl, param_buf, 8);
+				fl |= 0x2; /* UVM_INIT_FLAGS_MULTI_PROCESS_SHARING_MODE */
+				memcpy(param_buf, &fl, 8);
+			}
+#endif
 
 			/* Translate each embedded frontend-fd field: the guest
 			 * sanitizer rewrote the fd into a handle_id; swap to

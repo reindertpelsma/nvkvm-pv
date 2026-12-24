@@ -2,7 +2,7 @@
 /*
  * stub_clone3.S — minimal clone3 trampoline for the freestanding stub.
  *
- * x86_64 only.  Caller signature:
+ * x86_64 and aarch64.  Caller signature:
  *
  *   long fs_clone3_run(struct clone_args *args, size_t args_sz,
  *                       void (*entry)(void *arg), void *arg);
@@ -18,6 +18,68 @@
  * This is the "10% of uwgsocks/preload/core/clone3_asm.S" version — no
  * sigaltstack, no SIGSYS, no futex wait between parent and child.
  */
+#if defined(__aarch64__)
+	.text
+	.globl	_start
+	.type	_start, %function
+_start:
+	mov	x29, #0
+	mov	x30, #0
+	ldr	x0, [sp]		/* argc */
+	add	x1, sp, #8		/* argv */
+	bl	main			/* sp is 16-byte aligned at entry */
+	mov	x8, #94			/* exit_group */
+	svc	#0
+	brk	#1
+	.size	_start, .-_start
+
+/* x0 = clone_args, x1 = size, x2 = entry, x3 = arg.  Registers other than x0
+ * survive the syscall in both parent and child. */
+	.globl	fs_clone3_run
+	.type	fs_clone3_run, %function
+fs_clone3_run:
+	mov	x9, x2
+	mov	x10, x3
+	mov	x8, #435		/* clone3 */
+	svc	#0
+	cbz	x0, .Lchild
+	ret
+	.size	fs_clone3_run, .-fs_clone3_run
+
+/* x0 = flags, x1 = stack top, x2 = entry, x3 = arg.
+ * aarch64 clone(flags, sp, ptid, tls, ctid). */
+	.globl	fs_clone_run
+	.type	fs_clone_run, %function
+fs_clone_run:
+	mov	x9, x2
+	mov	x10, x3
+	mov	x2, #0
+	mov	x3, #0
+	mov	x4, #0
+	mov	x8, #220		/* clone */
+	svc	#0
+	cbz	x0, .Lchild
+	ret
+	.size	fs_clone_run, .-fs_clone_run
+
+	.globl	stub_sigreturn_trampoline
+	.type	stub_sigreturn_trampoline, %function
+stub_sigreturn_trampoline:
+	mov	x8, #139		/* rt_sigreturn */
+	svc	#0
+	.size	stub_sigreturn_trampoline, .-stub_sigreturn_trampoline
+
+.Lchild:
+	mov	x29, #0
+	mov	x30, #0
+	mov	x0, x10
+	blr	x9
+	mov	x0, #0
+	mov	x8, #93			/* exit: this thread only */
+	svc	#0
+	brk	#1
+
+#else
 	.text
 	/*
 	 * _start — process entry point.  No libc, so we set up the call to
@@ -138,6 +200,8 @@ fs_clone_run:
 	retq
 	.size	fs_clone_run, .-fs_clone_run
 
+#endif
+
 	/* Mark the stack non-executable so the static binary has no
 	 * PT_GNU_STACK with X bit set. */
-	.section .note.GNU-stack,"",@progbits
+	.section .note.GNU-stack,"",%progbits

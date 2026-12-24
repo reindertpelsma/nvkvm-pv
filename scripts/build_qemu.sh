@@ -8,7 +8,7 @@
 # sequence by hand, and you can follow it instead of running this — that is the
 # point of keeping the delta as patches rather than as sed expressions.
 #
-# Guarded: if /opt/qemu-nvkvm/bin/qemu-system-x86_64 already exists the script
+# Guarded: if /opt/qemu-nvkvm/bin/qemu-system-${_arch} already exists the script
 # prints a message and exits successfully WITHOUT rebuilding anything.  Pass
 # --force to rebuild over an existing install -- you need it after editing
 # anything under src/qemu/ or src/common/.
@@ -37,10 +37,10 @@ QEMU_PREFIX="${NVKVM_QEMU_PREFIX:-$NVKVM_BASE/qemu-nvkvm}"
 # Checked here as well as at compile time so the failure arrives in one line,
 # before ~10 minutes of QEMU build, rather than as a wall of assembler errors.
 _arch="$(uname -m)"
-if [ "$_arch" != "x86_64" ]; then
-    echo "build_qemu.sh: unsupported host architecture '$_arch' -- nvkvm is x86-64 only." >&2
-    echo "  The isolate stub uses x86-64 assembly, x86-64 syscall numbers, an" >&2
-    echo "  AUDIT_ARCH_X86_64 seccomp filter and a CPUID-based MAXPHYADDR probe." >&2
+if [ "$_arch" != "x86_64" ] && [ "$_arch" != "aarch64" ]; then
+    echo "build_qemu.sh: unsupported host architecture '$_arch' -- nvkvm supports x86_64 and aarch64." >&2
+    echo "  The isolate stub needs per-architecture assembly, syscall wrappers, a" >&2
+    echo "  seccomp AUDIT_ARCH and a guest-physical-size probe." >&2
     echo "  This is a deliberate limit, not an oversight: see src/stub/nvkvm_stub.c." >&2
     exit 1
 fi
@@ -98,10 +98,10 @@ nvkvm_build_stamp() {
 STAMP_FILE="$QEMU_PREFIX/.nvkvm-build-stamp"
 WANT_STAMP="$(nvkvm_build_stamp)"
 
-if [ -x "$QEMU_PREFIX/bin/qemu-system-x86_64" ] && [ "$NVKVM_FORCE" -eq 0 ]; then
+if [ -x "$QEMU_PREFIX/bin/qemu-system-${_arch}" ] && [ "$NVKVM_FORCE" -eq 0 ]; then
     HAVE_STAMP="$(cat "$STAMP_FILE" 2>/dev/null || true)"
     if [ -n "$HAVE_STAMP" ] && [ "$HAVE_STAMP" = "$WANT_STAMP" ]; then
-        echo "INFO: $QEMU_PREFIX/bin/qemu-system-x86_64 is current for these sources — skipping build."
+        echo "INFO: $QEMU_PREFIX/bin/qemu-system-${_arch} is current for these sources — skipping build."
         exit 0
     fi
     if [ -z "$HAVE_STAMP" ]; then
@@ -617,10 +617,10 @@ if [ "${NVKVM_QEMU_UI:-0}" = "1" ]; then
 else
     NVKVM_UI_FLAGS="--disable-sdl --disable-gtk"
 fi
-echo "[7/9] Configuring QEMU (target: x86_64-softmmu, KVM only)..."
+echo "[7/9] Configuring QEMU (target: ${_arch}-softmmu, KVM only)..."
 cd "$QEMU_SRC"
 ./configure \
-    --target-list=x86_64-softmmu \
+    --target-list="${_arch}-softmmu" \
     --enable-kvm \
     --disable-werror \
     $NVKVM_UI_FLAGS \
@@ -653,4 +653,4 @@ echo ""
 printf '%s\n' "$WANT_STAMP" > "$STAMP_FILE" 2>/dev/null || \
     echo "WARN: could not write $STAMP_FILE; the next run will rebuild rather than trust this binary."
 echo "=== Build complete ==="
-echo "Binary: $QEMU_PREFIX/bin/qemu-system-x86_64"
+echo "Binary: $QEMU_PREFIX/bin/qemu-system-${_arch}"

@@ -36,7 +36,9 @@
 #include <linux/delay.h>       /* msleep() — mapcount retry, see below */
 #include <linux/fs.h>          /* file_inode() — VMA type check below */
 #include <uapi/linux/magic.h>  /* TMPFS_MAGIC  — VMA type check below */
+#ifdef CONFIG_X86
 #include <asm/pgtable_types.h>
+#endif
 
 #include "nvkvm.h"
 
@@ -72,6 +74,14 @@ static void nvkvm_shared_remove_handle(__u32 handle_id);
  * range was freshly mapped, after a zap in the migrate path), before userspace
  * can have touched — and thus TLB-cached — them.  Callers must hold mmap lock.
  */
+#ifndef CONFIG_X86
+/* Only x86 PFN tracking downgrades the requested caching; elsewhere
+ * remap_pfn_range() keeps the write-back pgprot it was given. */
+void nvkvm_force_range_wb(struct mm_struct *mm,
+			  unsigned long start, unsigned long end)
+{
+}
+#else
 void nvkvm_force_range_wb(struct mm_struct *mm,
 			  unsigned long start, unsigned long end)
 {
@@ -114,7 +124,7 @@ void nvkvm_force_range_wb(struct mm_struct *mm,
 		set_pte(pte, __pte(v & ~(_PAGE_PCD | _PAGE_PWT | _PAGE_PAT)));
 	}
 }
-
+#endif /* CONFIG_X86 */
 
 const struct vm_operations_struct nvkvm_vm_ops = {
 	.open  = nvkvm_vma_open,
@@ -602,7 +612,7 @@ err_unlock:
 static unsigned long nvkvm_gva_pfn(struct mm_struct *mm, unsigned long gva)
 {
 	pgd_t *pgd; p4d_t *p4d; pud_t *pud; pmd_t *pmd; pte_t *pte;
-	unsigned long v;
+	pte_t entry;
 
 	pgd = pgd_offset(mm, gva);
 	if (pgd_none(*pgd) || pgd_bad(*pgd))
@@ -614,29 +624,27 @@ static unsigned long nvkvm_gva_pfn(struct mm_struct *mm, unsigned long gva)
 	if (pud_none(*pud))
 		return 0;
 	if (pud_leaf(*pud)) {
-		v = pud_val(*pud);
-		if (!(v & _PAGE_PRESENT))
+		if (!pud_present(*pud))
 			return 0;
-		return ((v & PTE_PFN_MASK) >> PAGE_SHIFT) +
+		return pud_pfn(*pud) +
 		       ((gva & ~PUD_MASK) >> PAGE_SHIFT);
 	}
 	pmd = pmd_offset(pud, gva);
 	if (pmd_none(*pmd))
 		return 0;
 	if (pmd_leaf(*pmd)) {
-		v = pmd_val(*pmd);
-		if (!(v & _PAGE_PRESENT))
+		if (!pmd_present(*pmd))
 			return 0;
-		return ((v & PTE_PFN_MASK) >> PAGE_SHIFT) +
+		return pmd_pfn(*pmd) +
 		       ((gva & ~PMD_MASK) >> PAGE_SHIFT);
 	}
 	pte = pte_offset_kernel(pmd, gva);
 	if (!pte)
 		return 0;
-	v = pte_val(*pte);
-	if (!(v & _PAGE_PRESENT))
+	entry = ptep_get(pte);
+	if (!pte_present(entry))
 		return 0;
-	return (v & PTE_PFN_MASK) >> PAGE_SHIFT;
+	return pte_pfn(entry);
 }
 
 /*
