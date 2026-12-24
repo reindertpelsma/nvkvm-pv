@@ -51,8 +51,9 @@ static inline int memfd_create_compat(const char *name, unsigned int flags)
  *
  * 1 GiB against what the path actually asks for: the two live callers are the
  * guest's CPU-page migration (PAGE_SIZE) and its range migration
- * (NVKVM_MIG_CHUNK, 2 MiB, src/guest/nvkvm_mmap.c) — 512x the largest real
- * request, and still small enough that the ftruncate is a real statement about
+ * (nvkvm_mig_chunk(), 2 MiB up to 1/1024 of the registration,
+ * src/guest/nvkvm_mmap.c) — so it is reached at a 1 TiB registration, far past
+ * the GPA window, and still small enough that the ftruncate is a real statement about
  * the object rather than a number no allocation will ever reach.
  */
 #define NVKVM_HANDLE_MEM_MAX  (1ULL << 30)

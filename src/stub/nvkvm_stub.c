@@ -502,8 +502,8 @@ static long stub_munmap(void *a, size_t l)
  * SIZE: 1 TiB.  The ceiling on live guest-directed bytes in one isolate is
  * the VM-wide sparse GPA window (128 GiB, nvkvm_mmap_host.c) -- nothing can
  * be mapped into an isolate without a GPA extent behind it -- and on top of
- * that QEMU reserves up to NVKVM_MIG_MAX_RANGE (2 GiB) of window VA per
- * in-flight OS-descriptor registration so the migration's 2 MiB chunks land
+ * that QEMU reserves up to twice the size (at least 2 GiB) of window VA per
+ * in-flight OS-descriptor registration so the migration's chunks land
  * contiguously.  1 TiB clears both with room to spare, so the window can
  * never become the binding constraint (a guest cannot turn "window full"
  * into a denial the 128 GiB GPA ceiling does not already impose).  It costs

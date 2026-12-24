@@ -447,7 +447,7 @@ follows it.
 | `test_nvkms_allowlist` | 618/618 |
 | `test_stub_ptr_sanitize` | 17/17 |
 | `test_kvm_slot` | 12/12 |
-| `test_stub_window` | 27/27 |
+| `test_stub_window` | 29/29 |
 | `test_drm_devinfo` | 67/67 |
 | `test_r1_type_dev` | 33/33 |
 | `test_open_scm` | prints `ALL OPEN_SCM TESTS PASSED` |

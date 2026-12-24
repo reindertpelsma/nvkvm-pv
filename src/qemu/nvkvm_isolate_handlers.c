@@ -229,7 +229,11 @@ static void nvkvm_ctrl_deny_log(uint32_t cc)
  * test pins the REAL allocator rather than a copy of it. */
 #define NVKVM_WIN_FREE_MAX   256
 #define NVKVM_WIN_RUN_MAX    64
-/* == the guest's NVKVM_MIG_MAX_RANGE, the largest range one call migrates. */
+/* The guest cuts a registration into at most this many pieces, all of one
+ * power-of-two size except the last (NVKVM_MIG_MAX_CHUNKS in its nvkvm_mmap.c).
+ * So the first piece tells how far the run can go.  SPAN is the least we
+ * reserve: that many of the smallest (2 MiB) pieces. */
+#define NVKVM_WIN_RUN_CHUNKS 1024ULL
 #define NVKVM_WIN_RUN_SPAN   (2ULL << 30)
 
 struct nvkvm_win_ext { uint64_t off, len; };
@@ -257,6 +261,21 @@ static void win_release_locked(struct nvkvm_iso_window *w,
 {
 	if (!len)
 		return;
+	/* Merge with free neighbours first.  Free extents never touch each
+	 * other, so there is at most one on each side.  Without this a freed
+	 * 1024-piece registration would overflow the list on its own. */
+	for (uint32_t i = 0; i < w->free_n; ) {
+		struct nvkvm_win_ext *f = &w->free[i];
+
+		if (f->off + f->len == off)
+			off = f->off;
+		else if (off + len != f->off) {
+			i++;
+			continue;
+		}
+		len += f->len;
+		*f = w->free[--w->free_n];
+	}
 	/* Coalesce with the bump pointer when the extent is the tail, so a
 	 * map/unmap loop does not fragment the window one entry at a time. */
 	if (off + len == w->cur) {
@@ -357,14 +376,33 @@ static uint64_t win_place_locked(struct nvkvm_iso_window *w, uint64_t gva,
 			if (victim->used)
 				win_release_locked(w, victim->next,
 						   victim->end - victim->next);
+			victim->used = false;
 			uint64_t span = NVKVM_WIN_RUN_SPAN;
-			if (span < len)
-				span = len;
+			while (span < len * NVKVM_WIN_RUN_CHUNKS &&
+			       span < w->size)
+				span <<= 1;
 			uint64_t off = win_alloc_locked(w, span);
-			if (off == UINT64_MAX) {
-				victim->used = false;
-				return 0;
+			/* Idle runs may be sitting on large unused tails. */
+			while (off == UINT64_MAX) {
+				struct nvkvm_win_run *idle = NULL;
+				for (uint32_t i = 0; i < NVKVM_WIN_RUN_MAX; i++)
+					if (w->run[i].used &&
+					    (!idle || w->run[i].seq < idle->seq))
+						idle = &w->run[i];
+				if (!idle)
+					break;
+				win_release_locked(w, idle->next,
+						   idle->end - idle->next);
+				idle->used = false;
+				off = win_alloc_locked(w, span);
 			}
+			if (off == UINT64_MAX) {
+				/* No room for a whole run: place this piece. */
+				span = len;
+				off = win_alloc_locked(w, span);
+			}
+			if (off == UINT64_MAX)
+				return 0;
 			victim->used = true;
 			victim->next = off;
 			victim->end  = off + span;
@@ -470,7 +508,7 @@ static void nvkvm_win_forget_isolate(uint32_t isolate_id)
  * not addressable by the stub at all and must not authorise anything.
  *
  * MULTI-ENTRY BY NECESSITY.  The migration installs the range in
- * NVKVM_MIG_CHUNK (2 MiB) pieces, one mmap_on_isolate -- and therefore one
+ * pieces of 2 MiB or more, one mmap_on_isolate -- and therefore one
  * table entry -- per chunk (nvkvm_mmap.c:1402-1460).  So a 16 MiB
  * cudaHostRegister is EIGHT adjacent entries, not one.  An earlier version of
  * this function demanded containment in a single entry and would have refused
